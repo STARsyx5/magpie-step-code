@@ -43,9 +43,23 @@ fieldset { margin: 0; padding: 0 20px }
 .row { justify-content: space-between; gap: 14px; padding: 15px 0; font-weight: 550 }
 .row + .row { border-top: 1px solid var(--border) }
 small { display: block; margin-top: 3px; font-weight: 400 }
-input, button { font: inherit; font-weight: 400; color: inherit; border: 1px solid var(--border); border-radius: 7px }
+input, select, button { font: inherit; font-weight: 400; color: inherit; border: 1px solid var(--border); border-radius: 7px }
 input { min-width: 0; background: var(--soft); padding: 7px 10px; width: 170px; max-width: 44%; margin: 0 }
 input[type="number"] { width: 76px; font-variant-numeric: tabular-nums }
+.duration { display: flex; align-items: center; gap: 6px; flex: none }
+.duration input { max-width: none }
+select { padding: 7px 6px; background: var(--paper); cursor: pointer }
+input[role="switch"] {
+  appearance: none; width: 40px; height: 24px; padding: 3px; flex: none;
+  border-radius: 16px; border: none; background: var(--muted); cursor: pointer;
+}
+input[role="switch"]::before {
+  content: ""; display: block; width: 18px; height: 18px; background: white; border-radius: 50%;
+}
+input[role="switch"]:checked { background: var(--green) }
+input[role="switch"]:checked::before { transform: translateX(16px); background: var(--paper) }
+#time-row:has(input:disabled) { opacity: .55 }
+.duration :disabled { cursor: default }
 :focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
 footer { gap: 16px; justify-content: flex-end; margin-top: 16px }
 button { padding: 8px 19px; background: var(--ink); color: var(--paper); cursor: pointer; flex: none }
@@ -60,4 +74,5 @@ button:hover:enabled { opacity: .86 }
   p { margin: 8px 0 12px }
   fieldset { padding-inline: 14px }
   input[type="text"] { width: 126px }
+  #time-row { flex-wrap: wrap }
 }

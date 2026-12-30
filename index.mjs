@@ -1,6 +1,7 @@
 import { quotaCard } from "./quota.mjs"
 import { createPlan, _internal } from "./plan.mjs"
-import { desktopMethods, desktopModels, desktopUsage, forwardChat } from "./stepcode.mjs"
+import { desktopGift, desktopMethods, desktopModels, desktopUsage, forwardChat } from "./stepcode.mjs"
+import { startReminders } from "./reminders.mjs"
 
 const { PROVIDER, BASE, DEFAULT_MODELS } = _internal
 
@@ -69,6 +70,21 @@ function connectPlan(method, input) {
 export const StepCodePlugin = async (input, options = {}) => {
   const plan = await createPlan(input, options)
   const search = plan.search.stepfun
+  const remind = startReminders({
+    directory: input?.directory,
+    options,
+    readAccount: () => storedAccount(input),
+    async readGift(auth) {
+      if (auth.metadata?.desktop) {
+        const gift = await desktopGift(auth.metadata.desktop)
+        if (!gift) throw new Error("暂时无法查询赠额")
+        return gift
+      }
+      const card = await plan.auth.usage(async () => planAccount(auth), AbortSignal.timeout(12000))
+      if (card.error && !card.exhausted) throw new Error("暂时无法查询套餐")
+      return card.windows.find(window => window.name === "赠额")
+    },
+  })
   return {
     async config(cfg) {
       cfg.provider ??= {}
@@ -109,11 +125,16 @@ export const StepCodePlugin = async (input, options = {}) => {
         const auth = await getAuth()
         const account = planAccount(auth)
         const key = auth?.metadata?.desktop
-        if (!key) return quotaCard(await plan.auth.usage(async () => account))
+        if (!key) {
+          const card = await plan.auth.usage(async () => account)
+          await remind?.(auth, card.windows.find(window => window.name === "赠额"))
+          return quotaCard(card)
+        }
         const [subscription, desktop] = await Promise.all([
           plan.auth.usage(async () => account).catch(() => ({ error: "请检查套餐登录" })),
           desktopUsage(key).catch(() => ({ error: "请重新连接桌面端" })),
         ])
+        await remind?.(auth, desktop.gift)
         return quotaCard({ user: options.displayName, ...subscription }, desktop)
       },
     },

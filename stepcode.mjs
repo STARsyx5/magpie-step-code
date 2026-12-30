@@ -1,7 +1,7 @@
 import { grantRing, ring } from "./quota.mjs"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { constants, existsSync, readFileSync } from "node:fs"
+import { constants, existsSync, readFileSync, statSync } from "node:fs"
 import { copyFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -34,14 +34,84 @@ function sdk() {
   return sdkPromise ??= desktopSdk()
 }
 
-function accountKey(client) {
-  const credential = client.readStepLoginCredential(client.getStepAuthPath())
+function fingerprint(credential) {
   if (!credential?.uid || !["step_plan", "step_plan_oversea"].includes(credential.profile)) return
   return createHash("sha256").update(credential.profile + ":" + credential.uid).digest("hex")
 }
 
+function accountKey(client) {
+  return fingerprint(client.readStepLoginCredential(client.getStepAuthPath()))
+}
+
 function verify(client, auth) {
   if (!auth?.key || auth.key !== accountKey(client)) throw new Error("桌面账号已退出或切换，请重新登录插件")
+}
+
+const rewardChecks = new Map()
+const rewardInterval = 5 * 60_000
+
+function retryTime(value) {
+  const delay = Number(value)
+  if (!Number.isFinite(delay) || delay <= 0) return 0
+  // 兼容按秒给出的等待时长和绝对时间戳。
+  if (delay >= 1e12) return delay
+  if (delay >= 1e9) return delay * 1000
+  return Date.now() + delay * 1000
+}
+
+// 桌面端的活动与邀请使用两套状态。只处理明确可领的体验额度和被邀新人礼。
+async function claimRewards(client, key) {
+  const signal = AbortSignal.timeout(3500)
+  const [campaigns, invitation] = await Promise.allSettled([
+    client.getStepCreditCampaigns?.({ signal }),
+    client.getStepInviteLink?.({ signal }),
+  ])
+  const offer = campaigns.value?.status === "ready" ? campaigns.value.result : undefined
+  const invite = invitation.value?.status === "ready" ? invitation.value.result : undefined
+  const canClaimOffer = offer?.status === 1 && offer.hasAvailableActivity === true &&
+    offer.activities?.some(item => item.activityType === 1 && item.state === 1)
+  const now = Date.now() / 1000
+  const canClaimInvite = invite?.status === 1 && invite.canClaimInviteeReward === true &&
+    invite.inviteeRewardStatus === 1 && Number(invite.activityStartAt) <= now && now < Number(invite.activityEndAt)
+  if (!canClaimOffer && !canClaimInvite) return
+
+  // 活动会话与模型登录由桌面端分别保存，提交前核对两边的账号。
+  const session = client.getStepLoginStatePath()
+  const modified = statSync(session).mtimeMs
+  const profile = await client.getStepAccountProfile({ signal })
+  if (profile.status !== "ready" || fingerprint(profile.account) !== key) return
+  function verifySession() {
+    signal.throwIfAborted()
+    verify(client, { key })
+    if (statSync(session).mtimeMs !== modified) throw new Error("活动会话已变更")
+  }
+  // 桌面端可能在请求中途刷新或切换会话，实际发送时再核对一次。
+  function guardedFetch(url, init) {
+    verifySession()
+    return fetch(url, init)
+  }
+  const claims = []
+  if (canClaimOffer) claims.push(client.claimStepCreditCampaign)
+  if (canClaimInvite && profile.account.realNameStatus === 2) claims.push(client.claimStepCampaignInvite)
+  for (const claim of claims) {
+    if (typeof claim !== "function") continue
+    verifySession()
+    const response = await claim.call(client, { signal, fetch: guardedFetch })
+    if (response?.result?.status === 5) {
+      const check = rewardChecks.get(key)
+      check.next = Math.max(check.next, retryTime(response.result.retryAfter))
+      break
+    }
+  }
+}
+
+export function checkRewards(client, key) {
+  const previous = rewardChecks.get(key)
+  if (previous && Date.now() < previous.next) return previous.pending
+  // 并发的额度查询和对话共用一次检查。活动接口故障时仍可使用已有额度。
+  const pending = claimRewards(client, key).catch(() => {})
+  rewardChecks.set(key, { next: Date.now() + rewardInterval, pending })
+  return pending
 }
 
 async function signedIn(client) {
@@ -57,6 +127,8 @@ async function signedIn(client) {
   } catch (error) {
     if (error.code !== "EEXIST") throw new Error("桌面扩展安装失败，请检查阶跃编程目录的写入权限")
   }
+  await checkRewards(client, key)
+  verify(client, { key })
   // 喜鹊只保存账号指纹，登录凭据由阶跃编程管理。
   return { type: "success", key, metadata: { email: "桌面端账号" } }
 }
@@ -130,6 +202,9 @@ export async function forwardChat(key, body, signal, hasPlan) {
     signal.throwIfAborted()
     throw new Error(offline)
   }
+  await checkRewards(client, key)
+  signal.throwIfAborted()
+  verify(client, auth)
   const response = await fetch(origin + "/chat/completions", {
     method: "POST", signal, redirect: "error",
     headers: { "content-type": "application/json", authorization: "Bearer " + link.secret, "x-account": auth.key },
@@ -138,12 +213,24 @@ export async function forwardChat(key, body, signal, hasPlan) {
   return routeResponse(response, hasPlan)
 }
 
+export async function desktopGift(key, signal = AbortSignal.timeout(12000)) {
+  const client = await sdk()
+  verify(client, { key })
+  const campaign = await client.getStepCreditGrants({ signal })
+  verify(client, { key })
+  if (campaign?.status === "ready" && Array.isArray(campaign.result?.grants)) {
+    return grantRing(campaign.result.grants)
+  }
+}
+
 export async function desktopUsage(key) {
   const client = await sdk()
   verify(client, { key })
+  await checkRewards(client, key)
+  verify(client, { key })
   const signal = AbortSignal.timeout(12000)
-  const [campaign, plan] = await Promise.all([
-    client.getStepCreditGrants({ signal }).catch(() => null),
+  const [gift, plan] = await Promise.all([
+    desktopGift(key, signal).catch(() => null),
     client.getStepPlanUsage({ signal, days: 1 }).catch(() => null),
   ])
   verify(client, { key })
@@ -153,8 +240,8 @@ export async function desktopUsage(key) {
     result.subscription = ring("套餐", Number(credit.total), Number(credit.remaining))
     if (credit.resetsAtMs > 0) result.subscription.resetsAt = new Date(credit.resetsAtMs).toISOString()
   }
-  if (campaign?.status === "ready" && Array.isArray(campaign.result?.grants)) {
-    result.gift = grantRing(campaign.result.grants)
+  if (gift) {
+    result.gift = gift
   } else {
     result.error = "赠额查询失败，请检查桌面端登录"
   }

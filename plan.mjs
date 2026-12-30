@@ -301,14 +301,14 @@ export const createPlan = async (_input, options) => {
       },
 
       // magpie 自己的钩子：套餐用了多少。这就是卡片上那几个环和趋势线的来源。
-      async usage(getAuth) {
+      async usage(getAuth, signal) {
         const auth = await getAuth()
         if (auth?.type !== "api" || !auth.key) return { windows: [] }
 
         const head = { authorization: auth.key, accept: "application/json" }
         let u
         try {
-          const r = await fetch(`${BASE}/usage`, { headers: head })
+          const r = await fetch(`${BASE}/usage`, { headers: head, signal })
           if (r.status === 401 || r.status === 403) {
             throw Object.assign(new Error("StepFun 拒绝了这个 API Key，请重新登录"), { signIn: "expired" })
           }

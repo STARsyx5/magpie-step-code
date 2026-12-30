@@ -1,6 +1,6 @@
 {
   "name": "magpie-step-code",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Step Code · 桌面端登录、套餐与赠额双环、人民币金额和联网搜索",
   "type": "module",
   "main": "./index.mjs",
@@ -10,6 +10,7 @@
     "stepcode.mjs",
     "desktop.js",
     "quota.mjs",
+    "reminders.mjs",
     "README.md",
     "preview.png",
     "page"

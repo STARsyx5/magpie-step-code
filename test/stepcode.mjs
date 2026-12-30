@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import * as entry from "../index.mjs"
-import { routeResponse } from "../stepcode.mjs"
+import { checkRewards, routeResponse } from "../stepcode.mjs"
 
 assert.deepEqual(Object.keys(entry), ["StepCodePlugin"])
 const cfg = {}
@@ -62,3 +63,81 @@ for (const status of [400, 401, 402, 429, 500, 503]) {
   assert.equal((await response.json()).error.message, "上游异常")
 }
 console.log("单一入口、登录合并、额度展示和请求路由验证通过")
+
+// 使用模拟账号、活动和会话文件，离线验证两种领取入口。
+function rewards(uid) {
+  const account = { uid, profile: "step_plan", realNameStatus: 2 }
+  const key = createHash("sha256").update("step_plan:" + uid).digest("hex")
+  const offer = { status: 1, hasAvailableActivity: true, activities: [{ activityType: 1, state: 1 }] }
+  const invite = {
+    status: 1, canClaimInviteeReward: true, inviteeRewardStatus: 1,
+    activityStartAt: "1", activityEndAt: String(Math.floor(Date.now() / 1000) + 3600),
+  }
+  const claims = []
+  const client = {
+    getStepAuthPath: () => "示例",
+    getStepLoginStatePath: () => new URL(import.meta.url),
+    readStepLoginCredential: () => account,
+    getStepAccountProfile: async () => ({ status: "ready", account }),
+    getStepCreditCampaigns: async () => ({ status: "ready", result: offer }),
+    getStepInviteLink: async () => ({ status: "ready", result: invite }),
+    claimStepCreditCampaign: async () => { claims.push("体验额度") },
+    claimStepCampaignInvite: async () => { claims.push("新人礼") },
+  }
+  return { client, account, offer, invite, claims, check: () => checkRewards(client, key) }
+}
+
+const eligible = rewards("并发")
+await Promise.all([eligible.check(), eligible.check()])
+await eligible.check()
+assert.deepEqual(eligible.claims, ["体验额度", "新人礼"])
+
+for (const state of [2, 3, 4, 5]) {
+  const skipped = rewards("不可领取" + state)
+  skipped.offer.activities[0].state = state
+  skipped.invite.inviteeRewardStatus = state
+  await skipped.check()
+  assert.deepEqual(skipped.claims, [])
+}
+const expired = rewards("已结束")
+expired.offer.hasAvailableActivity = false
+expired.invite.activityEndAt = "2"
+await expired.check()
+assert.deepEqual(expired.claims, [])
+
+const unverified = rewards("待实名")
+unverified.offer.activities[0].state = 4
+unverified.account.realNameStatus = 1
+await unverified.check()
+assert.deepEqual(unverified.claims, [])
+
+const switched = rewards("切换账号")
+switched.client.readStepLoginCredential = () => ({ ...switched.account, uid: "其他账号" })
+await switched.check()
+assert.deepEqual(switched.claims, [])
+
+const unavailable = rewards("部分失败")
+unavailable.client.getStepCreditCampaigns = async () => { throw new Error("暂时离线") }
+await unavailable.check()
+assert.deepEqual(unavailable.claims, ["新人礼"])
+
+const limited = rewards("限流")
+let attempts = 0
+limited.client.claimStepCreditCampaign = async () => {
+  attempts++
+  return { status: "ready", result: { status: 5, retryAfter: "600" } }
+}
+const originalNow = Date.now
+try {
+  await limited.check()
+  Date.now = () => originalNow() + 360_000
+  await limited.check()
+  assert.equal(attempts, 1)
+  assert.deepEqual(limited.claims, [])
+  Date.now = () => originalNow() + 660_000
+  await limited.check()
+  assert.equal(attempts, 2)
+} finally {
+  Date.now = originalNow
+}
+console.log("福利领取、资格判断、账号校验、并发去重和限流验证通过")
