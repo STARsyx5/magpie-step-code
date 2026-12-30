@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import * as entry from "../index.mjs"
-import { checkRewards, routeResponse } from "../stepcode.mjs"
+import { checkRewards } from "../stepcode.mjs"
 
 assert.deepEqual(Object.keys(entry), ["StepCodePlugin"])
 const cfg = {}
@@ -55,18 +55,7 @@ try {
   globalThis.fetch = originalFetch
 }
 
-// 仅对桌面端尚未发送的请求使用已连接的套餐，避免重复扣费。
-const failure = (status, message) => Response.json({ error: { message } }, { status })
-const empty = failure(402, "当前没有可用赠额，已停止调用")
-assert.equal(await routeResponse(empty, false), empty)
-assert.equal(await routeResponse(empty, true), null)
-assert.equal(await routeResponse(failure(400, "当前桌面端没有该模型，请刷新模型列表"), true), null)
-for (const status of [400, 401, 402, 429, 500, 503]) {
-  const response = failure(status, "上游异常")
-  assert.equal(await routeResponse(response, true), response)
-  assert.equal((await response.json()).error.message, "上游异常")
-}
-console.log("单一入口、登录合并、额度展示和请求路由验证通过")
+console.log("单一入口、登录合并和额度展示验证通过")
 
 // 使用模拟账号、活动和会话文件，离线验证两种领取入口。
 function rewards(uid) {
@@ -88,7 +77,7 @@ function rewards(uid) {
     claimStepCreditCampaign: async () => { claims.push("体验额度") },
     claimStepCampaignInvite: async () => { claims.push("新人礼") },
   }
-  return { client, account, offer, invite, claims, check: link => checkRewards(client, key, link) }
+  return { client, account, offer, invite, claims, check: () => checkRewards(client, key) }
 }
 
 const eligible = rewards("并发")
@@ -96,10 +85,9 @@ await Promise.all([eligible.check(), eligible.check()])
 await eligible.check()
 assert.deepEqual(eligible.claims, ["体验额度", "新人礼"])
 
-// 桌面专属活动在离线时不可领。连接后立即复查，查询和领取使用同一客户端。
+// 无需桌面进程。查询与领取共用本机运行库配置，并发请求仅处理一次。
 const holiday = rewards("节日活动")
 holiday.invite.canClaimInviteeReward = false
-const connection = { origin: "http://127.0.0.1" }
 const clients = []
 holiday.client.getStepCreditCampaigns = async ({ env }) => {
   clients.push(env?.STEP_CLIENT)
@@ -110,10 +98,8 @@ holiday.client.getStepCreditCampaigns = async ({ env }) => {
   } }
 }
 holiday.client.claimStepCreditCampaign = async ({ env }) => { holiday.claims.push(env?.STEP_CLIENT) }
-await holiday.check()
-assert.deepEqual(holiday.claims, [])
-await Promise.all([holiday.check(connection), holiday.check(connection)])
-assert.deepEqual(clients, [undefined, "stepcode-desktop"])
+await Promise.all([holiday.check(), holiday.check()])
+assert.deepEqual(clients, ["stepcode-desktop"])
 assert.deepEqual(holiday.claims, ["stepcode-desktop"])
 
 for (const state of [2, 3, 4, 5]) {
@@ -154,7 +140,7 @@ limited.client.claimStepCreditCampaign = async () => {
 const originalNow = Date.now
 try {
   await limited.check()
-  await limited.check(connection)
+  await limited.check()
   assert.equal(attempts, 1)
   Date.now = () => originalNow() + 360_000
   await limited.check()

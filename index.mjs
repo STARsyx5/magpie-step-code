@@ -1,6 +1,6 @@
 import { quotaCard } from "./quota.mjs"
 import { createPlan, _internal } from "./plan.mjs"
-import { desktopGift, desktopMethods, desktopModels, desktopUsage, forwardChat } from "./stepcode.mjs"
+import { desktopGift, desktopMethods, desktopModels, desktopUsage, forwardChat, startRewardChecks } from "./stepcode.mjs"
 import { startReminders } from "./reminders.mjs"
 
 const { PROVIDER, BASE, DEFAULT_MODELS } = _internal
@@ -71,6 +71,7 @@ export const StepCodePlugin = async (input, options = {}) => {
   const plan = await createPlan(input, options)
   const search = plan.search.stepfun
   const showDeepSeek = options.showDeepSeek !== false
+  if (input?.directory && input.client?.auth?.lock) startRewardChecks(() => storedAccount(input))
   const remind = startReminders({
     directory: input?.directory,
     options,
@@ -133,7 +134,7 @@ export const StepCodePlugin = async (input, options = {}) => {
         }
         const [subscription, desktop] = await Promise.all([
           plan.auth.usage(async () => account).catch(() => ({ error: "请检查套餐登录" })),
-          desktopUsage(key).catch(() => ({ error: "请重新连接桌面端" })),
+          desktopUsage(key).catch(() => ({ error: "请重新登录 Step Code 账号" })),
         ])
         await remind?.(auth, desktop.gift)
         return quotaCard({ user: options.displayName, ...subscription }, desktop, showDeepSeek)

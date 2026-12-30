@@ -1,12 +1,15 @@
 import { grantRing, ring } from "./quota.mjs"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { constants, existsSync, readFileSync, statSync } from "node:fs"
-import { copyFile, mkdir } from "node:fs/promises"
+import { existsSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-const offline = "请启动 Step Code 桌面端，打开一个已有会话以加载本机扩展"
+// 在喜鹊中加载本机安装的桌面运行库，避免修改其他插件共用的进程环境。
+function runtimeEnv() {
+  return { ...process.env, STEP_CLIENT: "stepcode-desktop", STEP_API_KEY: undefined }
+}
+
 // 使用桌面端自带的登录与额度接口，兼容自定义安装目录。
 function installation() {
   if (process.env.MAGPIE_STEPCODE_DIR) return process.env.MAGPIE_STEPCODE_DIR
@@ -43,8 +46,10 @@ function accountKey(client) {
   return fingerprint(client.readStepLoginCredential(client.getStepAuthPath()))
 }
 
-function verify(client, auth) {
-  if (!auth?.key || auth.key !== accountKey(client)) throw new Error("桌面账号已退出或切换，请重新登录插件")
+function credentialFor(client, key) {
+  const credential = client.readStepLoginCredential(client.getStepAuthPath())
+  if (!key || fingerprint(credential) !== key) throw new Error("账号已退出或切换，请重新登录插件")
+  return credential
 }
 
 const rewardChecks = new Map()
@@ -60,9 +65,9 @@ function retryTime(value) {
 }
 
 // 活动查询和领取需要使用同一个客户端环境，桌面专属活动才会返回正确的资格。
-async function claimRewards(client, key, online) {
+async function claimRewards(client, key) {
   const signal = AbortSignal.timeout(3500)
-  const options = online ? { signal, env: { ...process.env, STEP_CLIENT: "stepcode-desktop" } } : { signal }
+  const options = { signal, env: runtimeEnv() }
   const [campaigns, invitation] = await Promise.allSettled([
     client.getStepCreditCampaigns?.(options),
     client.getStepInviteLink?.(options),
@@ -83,7 +88,7 @@ async function claimRewards(client, key, online) {
   if (profile.status !== "ready" || fingerprint(profile.account) !== key) return
   function verifySession() {
     signal.throwIfAborted()
-    verify(client, { key })
+    credentialFor(client, key)
     if (statSync(session).mtimeMs !== modified) throw new Error("活动会话已变更")
   }
   // 桌面端可能在请求中途刷新或切换会话，实际发送时再核对一次。
@@ -100,45 +105,49 @@ async function claimRewards(client, key, online) {
     const response = await claim.call(client, { ...options, fetch: guardedFetch })
     if (response?.result?.status === 5) {
       const check = rewardChecks.get(key)
-      check.limited = true
       check.next = Math.max(check.next, retryTime(response.result.retryAfter))
       break
     }
   }
 }
 
-export async function checkRewards(client, key, connection) {
-  const online = Boolean(connection ?? await desktopLink(client).catch(() => null))
+export async function checkRewards(client, key) {
   const previous = rewardChecks.get(key)
-  // 刚启动桌面端时重新检查此前离线查不到的福利，仍遵守平台限流时间。
-  if (previous && Date.now() < previous.next) {
-    if (!online || previous.online || previous.limited) return previous.pending
-    await previous.pending
-    if (previous.limited || rewardChecks.get(key) !== previous) return rewardChecks.get(key).pending
-  }
+  if (previous && Date.now() < previous.next) return previous.pending
   // 并发的额度查询和对话共用一次检查。活动接口故障时仍可使用已有额度。
-  const pending = claimRewards(client, key, online).catch(() => {})
-  rewardChecks.set(key, { next: Date.now() + rewardInterval, pending, online })
+  const pending = claimRewards(client, key).catch(() => {})
+  rewardChecks.set(key, { next: Date.now() + rewardInterval, pending })
   return pending
+}
+
+// 后台检查独立于赠额到期提醒。每次重新读取绑定，退出喜鹊时定时器随进程结束。
+export function startRewardChecks(readAccount) {
+  async function refresh() {
+    let delay = rewardInterval
+    try {
+      const key = (await readAccount())?.metadata?.desktop
+      if (!key) return
+      const client = await sdk()
+      credentialFor(client, key)
+      await checkRewards(client, key)
+      // 前台刚查过时只等剩余时间，避免跳过下一轮检查。
+      delay = Math.max(1000, Math.min(rewardInterval, rewardChecks.get(key).next - Date.now()))
+    } catch { /* 下次检查时重试 */ }
+    finally { setTimeout(refresh, delay).unref() }
+  }
+  setTimeout(refresh, 10000).unref()
 }
 
 async function signedIn(client) {
   const key = accountKey(client)
-  if (!key) throw new Error("请使用阶跃套餐账号登录桌面端")
+  if (!key) throw new Error("请在浏览器中登录阶跃套餐账号")
   const authPath = client.getStepAuthPath()
-  const state = await client.getStepLoginStatus({ authPath, env: { ...process.env, STEP_API_KEY: undefined } })
+  const state = await client.getStepLoginStatus({ authPath, env: runtimeEnv() })
   if (state.validity !== "valid" || accountKey(client) !== key) throw new Error("账号验证失败，请检查网络或重新授权")
-  const extensions = join(dirname(authPath), "agent", "extensions")
-  await mkdir(extensions, { recursive: true })
-  try {
-    await copyFile(new URL("./desktop.js", import.meta.url), join(extensions, "magpie-stepcode.js"), constants.COPYFILE_EXCL)
-  } catch (error) {
-    if (error.code !== "EEXIST") throw new Error("桌面扩展安装失败，请检查阶跃编程目录的写入权限")
-  }
   await checkRewards(client, key)
-  verify(client, { key })
+  credentialFor(client, key)
   // 喜鹊只保存账号指纹，登录凭据由阶跃编程管理。
-  return { type: "success", key, metadata: { email: "桌面端账号" } }
+  return { type: "success", key, metadata: { email: "Step Code 账号" } }
 }
 
 async function browser(client, profile, signal) {
@@ -146,12 +155,12 @@ async function browser(client, profile, signal) {
   const lifetime = AbortSignal.any([controller.signal, AbortSignal.timeout(600000), ...(signal ? [signal] : [])])
   const { promise: url, resolve, reject } = Promise.withResolvers()
   const login = client.loginStepInBrowser({
-    authPath: client.getStepAuthPath(), profile, signal: lifetime, onAuthUrl: resolve,
+    authPath: client.getStepAuthPath(), profile, signal: lifetime, onAuthUrl: resolve, env: runtimeEnv(),
   })
-  login.catch(() => reject(new Error("桌面端登录失败，请重新发起授权")))
+  login.catch(() => reject(new Error("浏览器登录失败，请重新发起授权")))
   return {
     url: await url, method: "auto",
-    instructions: "请在阶跃星辰官方页面确认登录，此操作会登录本机桌面端。",
+    instructions: "请在阶跃星辰官方页面确认登录。授权与本机 Step Code 共享，完成后可关闭浏览器。",
     async callback(_code, context = {}) {
       const abort = () => controller.abort()
       context.signal?.addEventListener("abort", abort, { once: true })
@@ -174,62 +183,66 @@ function method(label, profile) {
       const client = await sdk()
       if (profile || !accountKey(client)) return browser(client, profile || "step_plan", signal)
       return {
-        url: "", method: "auto", instructions: "正在连接本机账号。首次登录后请在桌面端打开一个已有会话。",
+        url: "", method: "auto", instructions: "正在连接本机 Step Code 账号。",
         callback: () => signedIn(client),
       }
     },
   }
 }
 
-// 仅在桌面端明确告知请求尚未发出时，才可交给已连接的套餐。
-export async function routeResponse(response, hasPlan) {
-  if (!hasPlan || ![400, 402].includes(response.status)) return response
-  const message = (await response.clone().json().catch(() => null))?.error?.message
-  const unavailable = response.status === 402 && message === "当前没有可用赠额，已停止调用"
-  const missing = response.status === 400 && message === "当前桌面端没有该模型，请刷新模型列表"
-  if (!unavailable && !missing) return response
-  await response.body?.cancel()
-  return null
-}
-
-async function desktopLink(client, signal) {
-  try {
-    const link = JSON.parse(readFileSync(join(dirname(client.getStepAuthPath()), "magpie-desktop.json"), "utf8"))
-    if (!Number.isInteger(link.port) || !link.id || !link.secret) throw new Error(offline)
-    const origin = "http://127.0.0.1:" + link.port
-    const timeout = AbortSignal.timeout(2000)
-    const status = await fetch(origin + "/status", {
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error",
-    })
-    if (!status.ok || await status.text() !== link.id) throw new Error(offline)
-    return { origin, secret: link.secret }
-  } catch {
-    signal?.throwIfAborted()
-    throw new Error(offline)
-  }
+function failure(status, message) {
+  return Response.json({ error: { message } }, { status })
 }
 
 export async function forwardChat(key, body, signal, hasPlan) {
-  const client = await sdk()
-  const auth = { key }
-  verify(client, auth)
-  const link = await desktopLink(client, signal)
-  await checkRewards(client, key, link)
   signal.throwIfAborted()
-  verify(client, auth)
-  const response = await fetch(link.origin + "/chat/completions", {
-    method: "POST", signal, redirect: "error",
-    headers: { "content-type": "application/json", authorization: "Bearer " + link.secret, "x-account": auth.key },
-    body: JSON.stringify(body),
+  if (!Array.isArray(body?.messages) || typeof body.model !== "string") return failure(400, "缺少消息或模型")
+  const client = await sdk()
+  credentialFor(client, key)
+  await checkRewards(client, key)
+  signal.throwIfAborted()
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(12000)])
+  const gift = await desktopGift(key, timeout)
+  signal.throwIfAborted()
+  if (!gift) return failure(503, "暂时查不到赠额，请检查 Step Code 登录")
+
+  // 只在发送前确定没有赠额或模型时才使用已绑定的套餐，避免重复扣费。
+  if (gift.limit <= gift.amount) return hasPlan ? null : failure(402, "当前没有可用赠额，已停止调用")
+  const credential = credentialFor(client, key)
+  const runtime = await catalog(client, credential)
+  signal.throwIfAborted()
+  credentialFor(client, key)
+  const model = runtime.getModel("step", body.model)
+  if (!model) return hasPlan ? null : failure(400, "当前账号没有该模型，请刷新模型列表")
+
+  // 由本机运行库解析登录与模型地址。直接返回原始响应，保留流式工具调用和用量。
+  const env = runtimeEnv()
+  const prepared = await runtime.prepareRequest(model, { signal, env })
+  const endpoint = new URL(prepared.model.baseUrl)
+  const origin = credential.profile === "step_plan" ? "https://api.stepfun.com" : "https://api.stepfun.ai"
+  if (endpoint.origin !== origin || endpoint.pathname.replace(/\/$/, "") !== "/step_plan/v1") {
+    throw new Error("Step Code 模型地址无效")
+  }
+  signal.throwIfAborted()
+  if (!credential.access || credentialFor(client, key).access !== credential.access ||
+      prepared.options.apiKey !== credential.access) throw new Error("登录已变更，请重新连接")
+  const identity = client.resolveStepClientIdentity(env)
+  const headers = new Headers(prepared.options.headers)
+  headers.set("authorization", "Bearer " + prepared.options.apiKey)
+  headers.set("content-type", "application/json")
+  headers.set("x-step-client", identity.name)
+  headers.set("x-step-client-version", identity.version)
+  return fetch(origin + "/step_plan/v1/chat/completions", {
+    method: "POST", redirect: "error", headers, body: JSON.stringify(body),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(1800000)]),
   })
-  return routeResponse(response, hasPlan)
 }
 
 export async function desktopGift(key, signal = AbortSignal.timeout(12000)) {
   const client = await sdk()
-  verify(client, { key })
-  const campaign = await client.getStepCreditGrants({ signal })
-  verify(client, { key })
+  credentialFor(client, key)
+  const campaign = await client.getStepCreditGrants({ signal, env: runtimeEnv() })
+  credentialFor(client, key)
   if (campaign?.status === "ready" && Array.isArray(campaign.result?.grants)) {
     return grantRing(campaign.result.grants)
   }
@@ -237,15 +250,15 @@ export async function desktopGift(key, signal = AbortSignal.timeout(12000)) {
 
 export async function desktopUsage(key) {
   const client = await sdk()
-  verify(client, { key })
+  credentialFor(client, key)
   await checkRewards(client, key)
-  verify(client, { key })
+  credentialFor(client, key)
   const signal = AbortSignal.timeout(12000)
   const [gift, plan] = await Promise.all([
     desktopGift(key, signal).catch(() => null),
-    client.getStepPlanUsage({ signal, days: 1 }).catch(() => null),
+    client.getStepPlanUsage({ signal, days: 1, env: runtimeEnv() }).catch(() => null),
   ])
-  verify(client, { key })
+  credentialFor(client, key)
   const result = {}
   const credit = plan?.dashboard?.credit
   result.deepSeekPool = plan?.dashboard?.modelPoolRateLimits?.find(pool => pool.poolKey === "deepseek")
@@ -256,23 +269,38 @@ export async function desktopUsage(key) {
   if (gift) {
     result.gift = gift
   } else {
-    result.error = "赠额查询失败，请检查桌面端登录"
+    result.error = "赠额查询失败，请检查 Step Code 登录"
   }
   return result
 }
 
-export async function desktopModels(key) {
-  const client = await sdk()
-  verify(client, { key })
-  const credential = client.readStepLoginCredential(client.getStepAuthPath())
+async function loadRuntime(client, credential) {
   const profile = client.resolveStepLoginProfiles().find(p => p.id === credential.profile)
   const runtime = await client.ModelRuntime.create({
     credentials: client.AuthStorage.inMemory({ step: credential }), modelsPath: null, includeDefaultBuiltins: false,
   })
-  runtime.registerProvider("step", client.createStepProviderConfig({ apiBaseUrl: profile.baseUrl }))
+  runtime.registerProvider("step", client.createStepProviderConfig({ apiBaseUrl: profile.baseUrl, env: runtimeEnv() }))
   await runtime.refresh({ providers: ["step"], signal: AbortSignal.timeout(10000) })
+  if (!runtime.getModels().some(m => m.provider === "step")) throw new Error("阶跃编程模型目录暂不可用")
+  return runtime
+}
+
+let cache
+function catalog(client, credential) {
+  if (cache && cache.access === credential.access && cache.profile === credential.profile && cache.until > Date.now()) {
+    return cache.pending
+  }
+  const pending = loadRuntime(client, credential)
+  cache = { access: credential.access, profile: credential.profile, until: Date.now() + 120000, pending }
+  pending.catch(() => { if (cache?.pending === pending) cache = undefined })
+  return pending
+}
+
+export async function desktopModels(key) {
+  const client = await sdk()
+  const runtime = await catalog(client, credentialFor(client, key))
+  credentialFor(client, key)
   const list = runtime.getModels().filter(m => m.provider === "step")
-  if (!list.length) throw new Error("阶跃编程模型目录暂不可用")
   return Object.fromEntries(list.map(m => {
     const efforts = Object.entries(m.thinkingLevelMap || {}).filter(([, value]) => value)
     return [m.id, {
@@ -285,7 +313,7 @@ export async function desktopModels(key) {
 }
 
 export const desktopMethods = [
-  method("使用桌面端账号"),
+  method("使用本机账号或浏览器登录"),
   method("浏览器登录 · 国内站", "step_plan"),
   method("浏览器登录 · 国际站", "step_plan_oversea"),
 ]
