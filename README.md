@@ -1,69 +1,80 @@
-# <img src="page/icon.png" width="34" alt=""> Step Code
+# Step Code · 喜鹊插件
 
-在喜鹊（magpie）中使用 Step Code 活动赠额和阶跃套餐。安装一次，在模型选择器里按额度来源切换。
+在喜鹊（Magpie）中连接 Step Code 桌面端与阶跃套餐。直接选模型聊天，在同一张额度卡查看**套餐**和**赠额**的剩余金额。
 
-| 在喜鹊中选择 | 模型示例 | 登录方式 | 提供的功能 |
-| --- | --- | --- | --- |
-| Step Code | `stepcode/step-5` | 连接本机账号或通过浏览器授权 | 桌面端模型、可用赠额、每笔到期时间、月度套餐余量 |
-| Step Code · 阶跃套餐 | `stepfun-plan/step-5` | 阶跃套餐密钥 | 套餐模型、联网搜索、用量估算、加油包和账户余额 |
+![套餐和赠额双环示意图，使用模拟金额](preview.png)
 
-## 在 Windows 上安装
+<p align="center">
+  <a href="https://github.com/STARsyx5/magpie-step-code/archive/refs/heads/main.zip"><strong>下载插件</strong></a>
+  · <a href="#安装与升级">安装与升级</a>
+  · <a href="#登录与使用">登录与使用</a>
+  · <a href="#额度与搜索">额度与搜索</a>
+</p>
 
-已在喜鹊 0.1.8045 和 Step Code 桌面端 1.1.3 上验证。先安装喜鹊和 [Step Code 桌面端](https://platform.stepfun.com/step-code)，并确认能在 PowerShell 运行 `magpie`。图标取自该版桌面端的 `resources/tray.ico`。
+## 安装与升级
 
-1. 将仓库克隆或解压到准备长期保留的目录。已有旧版独立插件时，先在喜鹊的插件列表里停用旧版，避免同名供应商冲突。
-2. 在含有 `package.json` 的插件目录打开 PowerShell，执行以下命令。
+请先安装喜鹊和 [Step Code 桌面端](https://platform.stepfun.com/step-code)。以下命令在 Windows PowerShell、喜鹊 0.1.8045 和 Step Code 1.1.3 上验证。
+
+**首次安装**　在 PowerShell 执行下面的命令，保留克隆的目录。
 
 ```powershell
+git clone https://github.com/STARsyx5/magpie-step-code.git
+cd magpie-step-code
 magpie plugin add (Get-Location).Path
-magpie plugin login stepcode 1
+magpie plugin login stepfun-plan 1
 ```
 
-3. 已登录 Step Code 时会连接本机账号。首次登录时按浏览器提示授权。也可用 `magpie plugin login stepcode 2` 登录国内站，或用 `magpie plugin login stepcode 3` 登录国际站。
-4. 登录会安装本机扩展。打开 Step Code 桌面端并进入一个已有会话，让扩展加载。若桌面端已在运行，可从托盘完全退出后重新启动并打开会话。使用赠额期间请保持桌面端运行。
-5. 在喜鹊中选择 `stepcode/step-5` 发起对话。以下命令可查看赠额和已启用的模型。
+也可下载源码压缩包，在解压后包含 `package.json` 的目录执行最后两条命令。
 
-```powershell
-magpie quota stepcode
-magpie models
-```
+**从旧版升级**　在原仓库目录执行 `git pull --ff-only`，使用压缩包安装时将新版文件覆盖到原安装目录。重启喜鹊后执行 `magpie plugin login stepfun-plan 1` 连接桌面端。若此前另外安装过独立插件，请在喜鹊的插件列表中移除旧安装项。
 
-## 连接阶跃套餐
+登录后，在 [Step Code 桌面端](https://platform.stepfun.com/step-code) 打开一个会话，让扩展加载。若桌面端已在运行，可从托盘完全退出后重新启动。使用桌面端账号时请保持应用运行。
 
-原插件的 `stepfun-plan` 供应商标识继续使用。已有该供应商登录记录时可直接选择套餐模型。首次使用时按提示输入套餐密钥和可选的显示名。
+## 登录与使用
 
-```powershell
-magpie plugin login stepfun-plan
-magpie quota stepfun-plan
-```
+在喜鹊里选择 **Step Code**，再选择 Step 5 等模型。新版沿用 `stepfun-plan` 标识，原有套餐模型、路由组和客户端配置可继续使用。曾手动配置 `stepcode/step-5` 的客户端请改用 `stepfun-plan/step-5`。
 
-阶跃联网搜索使用套餐密钥，按套餐规则计费。用量卡结合本机喜鹊账本和本周期已用积分估算剩余词元数，实际可用量随模型和缓存命中率变化。
+| 操作 | 命令 |
+| --- | --- |
+| 连接本机桌面账号，首次使用时打开登录页 | `magpie plugin login stepfun-plan 1` |
+| 浏览器登录国内站 | `magpie plugin login stepfun-plan 2` |
+| 浏览器登录国际站 | `magpie plugin login stepfun-plan 3` |
+| 连接或更换阶跃套餐密钥 | `magpie plugin login stepfun-plan 4` |
+| 查询套餐与赠额 | `magpie quota stepfun-plan` |
+| 查看可选模型 | `magpie models` |
 
-## 额度与设置
+桌面登录和套餐密钥保存在同一个喜鹊账号中。可按任意顺序连接，使用同一阶跃账号可让用量信息与实际调用对应。更换账号时，请同步更新两种登录方式。
 
-在喜鹊中打开 **Step Code** 插件页，可以展开登录和查询命令、切换赠额明细、编辑套餐显示名、设置每次联网搜索默认返回的结果数（1 至 20 条，默认 8 条）。保存后刷新额度卡片。
+## 额度与搜索
 
-赠额通道每次请求前检查活动状态、余额和到期时间。查不到赠额或赠额用完时，插件会暂停请求。要继续使用套餐，手动选择 `stepfun-plan/` 下的模型。平台负责最终结算，单次请求超出剩余额度或并发请求可能影响实际扣费。
+- **套餐和赠额**各显示一个环。按 100 万积分折合人民币 1 元展示剩余金额与总额。多笔有效赠额合并计算，过期和未生效的赠额自动排除。进度按原始积分计算，金额保留两位小数。上方示意图使用模拟数据，实际样式随喜鹊主题和显示设置变化。
+- 对话统一优先通过 Step Code 桌面端使用可用活动积分。余额用完或桌面端缺少该模型时，已连接的套餐会接手。额度查询失败、账号不匹配或桌面端离线时，请求暂停。实际计费由阶跃平台结算。
+- 仅连接套餐密钥时，模型调用直接使用套餐。联网搜索及独立语音等非对话接口也使用套餐密钥。
+- 设置页可修改套餐显示名和联网搜索结果数（1 至 20 条，默认 8 条）。
 
-## 本机连接与故障排查
+<details>
+<summary>本机数据、故障排查与卸载</summary>
 
-- **找不到桌面端**　设置环境变量 `MAGPIE_STEPCODE_DIR` 指向含有 `StepCode.exe` 的安装目录，然后重启喜鹊。插件依赖桌面端自带的运行时，桌面端升级后可重新验证登录与对话。
-- **能查额度但无法对话**　额度查询直接使用本机登录状态。对话还需要桌面端加载扩展。请确认桌面端正在运行并已打开一个会话。
-- **切换了账号**　再次执行 `magpie plugin login stepcode 1`，将喜鹊连接到新的桌面账号。
-- **更新或移除扩展**　完全退出桌面端后，将用户目录下的 `.stepcode/agent/extensions/magpie-stepcode.js` 移出扩展目录。更新时重新执行登录命令安装当前版本。停用时可用 `magpie plugin logout stepcode` 解除喜鹊的登录。
+Step Code 管理桌面登录凭据。喜鹊保存桌面账号指纹及用户选填的套餐密钥。桌面扩展只监听 `127.0.0.1`，启动时生成随机端口和连接密钥，记录在用户目录的 `.stepcode/magpie-desktop.json`。请将本机凭据、用量账本、连接文件和个人设置留在用户目录。
 
-## 数据存放
+- 桌面端安装在自定义目录时，可设置环境变量 `MAGPIE_STEPCODE_DIR` 指向含 `StepCode.exe` 的目录，然后重启喜鹊。
+- 解除绑定可执行 `magpie plugin logout stepfun-plan`。卸载时，在喜鹊移除插件，退出桌面端后移除用户目录里的 `.stepcode/agent/extensions/magpie-stepcode.js` 和 `.stepcode/magpie-desktop.json`。
 
-Step Code 管理桌面端登录凭据。喜鹊使用账号指纹校验连接，并单独管理用户输入的套餐密钥。桌面扩展只监听 `127.0.0.1`，启动时随机生成端口和连接密钥，记录在用户目录的 `.stepcode/magpie-desktop.json`。本机登录文件、连接描述文件、用量账本和个人设置请保留在用户目录。
+</details>
 
-## 离线测试
+<details>
+<summary>离线测试</summary>
 
-在插件目录使用 Node.js 运行，测试数据均为示例。
+在插件目录使用 Node.js 运行。测试使用示例数据。
 
 ```powershell
 node test/stepcode.mjs
 node test/usage.mjs
-node test/token-stat.mjs
+node test/quota.mjs
 node test/retry.mjs
 node test/search.mjs
 ```
+
+</details>
+
+这是社区维护的插件。Step Code 图标取自桌面端 1.1.3 的 `resources/tray.ico`，用于标识所连接的产品。

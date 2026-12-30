@@ -1,9 +1,9 @@
 // search 钩子的测试：正常返回、认证头、错误路径、截断
 // 跑法：bun test/search.mjs
-import { StepFunPlanPlugin, _internal } from "../index.mjs"
+import { createPlan, _internal } from "../plan.mjs"
 
 const { SEARCH_URL } = _internal
-const plugin = await StepFunPlanPlugin({ directory: "" }, {})
+const plugin = await createPlan({ directory: "" }, {})
 const search = plugin.search.stepfun
 
 let cases = 0

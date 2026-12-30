@@ -1,5 +1,4 @@
 const fields = document.getElementById("fields")
-const grants = document.getElementById("grants")
 const alias = document.getElementById("alias")
 const count = document.getElementById("count")
 const save = document.getElementById("save")
@@ -7,7 +6,6 @@ const statusLine = document.getElementById("status")
 const bridge = window.magpie
 
 function show(options) {
-  grants.checked = options.showGrants !== false
   alias.value = options.displayName || ""
   count.value = options.maxResults ?? 8
 }
@@ -34,7 +32,7 @@ save.addEventListener("click", async () => {
   statusLine.textContent = "保存中…"
   try {
     const options = { ...await bridge.options.get() }
-    options.showGrants = grants.checked
+    delete options.showGrants
     options.maxResults = count.valueAsNumber
     if (alias.value.trim()) options.displayName = alias.value.trim()
     else delete options.displayName

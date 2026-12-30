@@ -15,36 +15,25 @@
       <h1>Step Code</h1>
     </header>
     <section aria-labelledby="models">
-      <h2 id="models">模型与额度</h2>
-      <div class="channels">
-        <article>
-          <h3><span class="symbol desktop" aria-hidden="true"></span>桌面端赠额</h3>
-          <p>保持桌面端运行。每次调用前检查赠额，额度用完或查询失败时暂停。</p>
-          <code>stepcode/step-5</code>
-        </article>
-        <article>
-          <h3><span class="symbol plan" aria-hidden="true"></span>阶跃套餐</h3>
-          <p>使用套餐密钥登录，按套餐计费。支持联网搜索和剩余用量估算。</p>
-          <code>stepfun-plan/step-5</code>
-        </article>
-      </div>
+      <h2 id="models">账号与模型</h2>
+      <article>
+        <h3><span class="symbol desktop" aria-hidden="true"></span>连接桌面端</h3>
+        <p>登录后在 Step Code 中打开一个会话，保持桌面端运行。直接在喜鹊里选模型即可。连接套餐密钥后还可使用联网搜索。</p>
+        <code>magpie plugin login stepfun-plan 1</code>
+      </article>
       <details>
         <summary>登录与查询命令</summary>
         <div class="commands">
-          <span>连接桌面账号</span><code>magpie plugin login stepcode 1</code>
-          <span>登录阶跃套餐</span><code>magpie plugin login stepfun-plan</code>
-          <span>查看活动赠额</span><code>magpie quota stepcode</code>
-          <span>查看套餐余额</span><code>magpie quota stepfun-plan</code>
+          <span>登录国内站</span><code>magpie plugin login stepfun-plan 2</code>
+          <span>登录国际站</span><code>magpie plugin login stepfun-plan 3</code>
+          <span>连接套餐密钥</span><code>magpie plugin login stepfun-plan 4</code>
+          <span>查看套餐与赠额</span><code>magpie quota stepfun-plan</code>
         </div>
       </details>
     </section>
     <section aria-labelledby="settings">
       <h2 id="settings">显示与搜索</h2>
       <fieldset id="fields" disabled>
-        <label class="row">
-          <span>展开赠额明细<small>在额度卡片中按到期时间逐笔显示。</small></span>
-          <input type="checkbox" role="switch" id="grants" checked>
-        </label>
         <label class="row">
           <span>套餐显示名<small>留空时使用登录时填写的名称。</small></span>
           <input type="text" id="alias" placeholder="使用默认名称" autocomplete="off">

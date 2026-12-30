@@ -1,3 +1,4 @@
+import { grantRing, ring } from "./quota.mjs"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { constants, existsSync, readFileSync } from "node:fs"
@@ -5,17 +6,7 @@ import { copyFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-const id = "stepcode"
-const baseURL = "https://stepcode.invalid/v1"
 const offline = "请启动 Step Code 桌面端，打开一个已有会话以加载本机扩展"
-const fallback = {
-  "step-5": {
-    id: "step-5", name: "Step 5", reasoning: true,
-    limit: { context: 1024000, output: 128000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-}
-
 // 使用桌面端自带的登录与额度接口，兼容自定义安装目录。
 function installation() {
   if (process.env.MAGPIE_STEPCODE_DIR) return process.env.MAGPIE_STEPCODE_DIR
@@ -110,12 +101,21 @@ function method(label, profile) {
   }
 }
 
-async function forward(client, auth, input, init) {
+// 仅在桌面端明确告知请求尚未发出时，才可交给已连接的套餐。
+export async function routeResponse(response, hasPlan) {
+  if (!hasPlan || ![400, 402].includes(response.status)) return response
+  const message = (await response.clone().json().catch(() => null))?.error?.message
+  const unavailable = response.status === 402 && message === "当前没有可用赠额，已停止调用"
+  const missing = response.status === 400 && message === "当前桌面端没有该模型，请刷新模型列表"
+  if (!unavailable && !missing) return response
+  await response.body?.cancel()
+  return null
+}
+
+export async function forwardChat(key, body, signal, hasPlan) {
+  const client = await sdk()
+  const auth = { key }
   verify(client, auth)
-  const request = new Request(input, init)
-  if (request.method !== "POST" || new URL(request.url).pathname !== "/v1/chat/completions") {
-    return Response.json({ error: { message: "仅支持对话请求" } }, { status: 400 })
-  }
   let link
   let origin
   try {
@@ -123,24 +123,47 @@ async function forward(client, auth, input, init) {
     if (!Number.isInteger(link.port) || !link.id || !link.secret) throw new Error(offline)
     origin = "http://127.0.0.1:" + link.port
     const status = await fetch(origin + "/status", {
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(2000)]), redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]), redirect: "error",
     })
     if (!status.ok || await status.text() !== link.id) throw new Error(offline)
   } catch {
-    request.signal.throwIfAborted()
+    signal.throwIfAborted()
     throw new Error(offline)
   }
-  return fetch(origin + "/chat/completions", {
-    method: "POST", signal: request.signal, redirect: "error",
+  const response = await fetch(origin + "/chat/completions", {
+    method: "POST", signal, redirect: "error",
     headers: { "content-type": "application/json", authorization: "Bearer " + link.secret, "x-account": auth.key },
-    body: await request.arrayBuffer(),
+    body: JSON.stringify(body),
   })
+  return routeResponse(response, hasPlan)
 }
 
-async function models(_provider, { auth } = {}) {
-  if (!auth?.key) return fallback
+export async function desktopUsage(key) {
   const client = await sdk()
-  verify(client, auth)
+  verify(client, { key })
+  const signal = AbortSignal.timeout(12000)
+  const [campaign, plan] = await Promise.all([
+    client.getStepCreditGrants({ signal }).catch(() => null),
+    client.getStepPlanUsage({ signal, days: 1 }).catch(() => null),
+  ])
+  verify(client, { key })
+  const result = {}
+  const credit = plan?.dashboard?.credit
+  if (Number(credit?.total) > 0 && Number.isFinite(Number(credit.remaining))) {
+    result.subscription = ring("套餐", Number(credit.total), Number(credit.remaining))
+    if (credit.resetsAtMs > 0) result.subscription.resetsAt = new Date(credit.resetsAtMs).toISOString()
+  }
+  if (campaign?.status === "ready" && Array.isArray(campaign.result?.grants)) {
+    result.gift = grantRing(campaign.result.grants)
+  } else {
+    result.error = "赠额查询失败，请检查桌面端登录"
+  }
+  return result
+}
+
+export async function desktopModels(key) {
+  const client = await sdk()
+  verify(client, { key })
   const credential = client.readStepLoginCredential(client.getStepAuthPath())
   const profile = client.resolveStepLoginProfiles().find(p => p.id === credential.profile)
   const runtime = await client.ModelRuntime.create({
@@ -161,90 +184,8 @@ async function models(_provider, { auth } = {}) {
   }))
 }
 
-function creditWindow(name, total, remaining, aside = false) {
-  const amount = Math.max(0, total - remaining)
-  return {
-    name, amount, limit: total, unit: "credits", aside,
-    used: total > 0 ? 100 * amount / total : 100,
-    display: "剩余 " + remaining.toLocaleString("zh-CN") + " / " + total.toLocaleString("zh-CN") + " 积分",
-  }
-}
-
-function expiration(grant) {
-  return Number(grant.expireAt) > 0 ? Number(grant.expireAt) * 1000 : Infinity
-}
-
-export function quotaCard(grants, dashboard, options = {}, now = Date.now()) {
-  const active = grants.filter(g => g.usableNow && expiration(g) > now)
-    .sort((a, b) => expiration(a) - expiration(b))
-  const total = active.reduce((sum, g) => sum + Number(g.creditTotal || 0), 0)
-  const remaining = active.reduce((sum, g) => sum + Number(g.creditResidual || 0), 0)
-  const gift = creditWindow("可用赠额", total, remaining)
-  const earliest = active.find(g => Number(g.creditResidual) > 0)
-  if (earliest && Number.isFinite(expiration(earliest))) {
-    gift.runsOutAt = new Date(expiration(earliest)).toISOString()
-    gift.runsOut = active.filter(g => expiration(g) === expiration(earliest))
-      .reduce((sum, g) => sum + Number(g.creditResidual || 0), 0)
-  }
-  const windows = [gift]
-  const credit = dashboard?.credit
-  if (credit?.total > 0 && Number.isFinite(credit.remaining)) {
-    const plan = creditWindow("月度套餐", credit.total, credit.remaining, true)
-    if (credit.resetsAtMs > 0) plan.resetsAt = new Date(credit.resetsAtMs).toISOString()
-    windows.push(plan)
-  }
-  if (options.showGrants !== false) {
-    for (const g of active) {
-      const detail = creditWindow(g.name || "活动", Number(g.creditTotal), Number(g.creditResidual || 0), true)
-      if (Number.isFinite(expiration(g)) && Number(g.creditResidual) > 0) {
-        detail.runsOutAt = new Date(expiration(g)).toISOString()
-        detail.runsOut = Number(g.creditResidual)
-      }
-      windows.push(detail)
-    }
-  }
-  return {
-    plan: remaining > 0 ? "活动赠额" : "暂无可用赠额",
-    balance: "赠额剩余 " + remaining.toLocaleString("zh-CN") + " 积分",
-    until: gift.runsOutAt,
-    windows,
-  }
-}
-
-async function usage(getAuth, options) {
-  const auth = await getAuth()
-  const client = await sdk()
-  verify(client, auth)
-  const signal = AbortSignal.timeout(12000)
-  const [campaign, plan] = await Promise.all([
-    client.getStepCreditGrants({ signal }),
-    client.getStepPlanUsage({ signal, days: 1 }).catch(() => null),
-  ])
-  verify(client, auth)
-  if (campaign.status !== "ready") throw new Error("活动额度查询失败，请检查桌面端登录")
-  return quotaCard(campaign.result.grants, plan?.dashboard, options)
-}
-
-export const StepCodePlugin = async (_input, options) => ({
-  async config(cfg) {
-    cfg.provider ??= {}
-    cfg.provider[id] ??= { name: "Step Code", npm: "@ai-sdk/openai-compatible", api: baseURL, models: fallback }
-  },
-  auth: {
-    provider: id,
-    maxConcurrency: 4,
-    methods: [
-      method("使用桌面端账号"),
-      method("浏览器登录 · 国内站", "step_plan"),
-      method("浏览器登录 · 国际站", "step_plan_oversea"),
-    ],
-    async loader(getAuth) {
-      const auth = await getAuth()
-      if (!auth?.key) return {}
-      const client = await sdk()
-      return { baseURL, apiKey: "local", fetch: (input, init) => forward(client, auth, input, init) }
-    },
-    usage: getAuth => usage(getAuth, options),
-  },
-  provider: { id, models },
-})
+export const desktopMethods = [
+  method("使用桌面端账号"),
+  method("浏览器登录 · 国内站", "step_plan"),
+  method("浏览器登录 · 国际站", "step_plan_oversea"),
+]

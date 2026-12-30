@@ -1,8 +1,8 @@
 // 验证 400 input_invalid 的原样重试边界：不改请求、不压缩、不重试明确错误。
 // 跑法：bun test/retry.mjs
-import { StepFunPlanPlugin, _internal } from "../index.mjs"
+import { createPlan, _internal } from "../plan.mjs"
 
-const plugin = await StepFunPlanPlugin({})
+const plugin = await createPlan({})
 const loader = await plugin.auth.loader(async () => ({ type: "api", key: "k" }))
 const url = `${_internal.BASE}/chat/completions`
 const requestBody = JSON.stringify({
