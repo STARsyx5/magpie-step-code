@@ -1,6 +1,6 @@
 {
   "name": "magpie-step-code",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Step Code · 桌面端登录、套餐与赠额、DeepSeek 额度环、到期提醒和联网搜索",
   "type": "module",
   "main": "./index.mjs",

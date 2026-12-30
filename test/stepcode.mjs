@@ -88,13 +88,33 @@ function rewards(uid) {
     claimStepCreditCampaign: async () => { claims.push("体验额度") },
     claimStepCampaignInvite: async () => { claims.push("新人礼") },
   }
-  return { client, account, offer, invite, claims, check: () => checkRewards(client, key) }
+  return { client, account, offer, invite, claims, check: link => checkRewards(client, key, link) }
 }
 
 const eligible = rewards("并发")
 await Promise.all([eligible.check(), eligible.check()])
 await eligible.check()
 assert.deepEqual(eligible.claims, ["体验额度", "新人礼"])
+
+// 桌面专属活动在离线时不可领。连接后立即复查，查询和领取使用同一客户端。
+const holiday = rewards("节日活动")
+holiday.invite.canClaimInviteeReward = false
+const connection = { origin: "http://127.0.0.1" }
+const clients = []
+holiday.client.getStepCreditCampaigns = async ({ env }) => {
+  clients.push(env?.STEP_CLIENT)
+  const active = env?.STEP_CLIENT === "stepcode-desktop"
+  return { status: "ready", result: {
+    status: 1, hasAvailableActivity: active,
+    activities: [{ activityType: 1, state: active ? 1 : 5 }],
+  } }
+}
+holiday.client.claimStepCreditCampaign = async ({ env }) => { holiday.claims.push(env?.STEP_CLIENT) }
+await holiday.check()
+assert.deepEqual(holiday.claims, [])
+await Promise.all([holiday.check(connection), holiday.check(connection)])
+assert.deepEqual(clients, [undefined, "stepcode-desktop"])
+assert.deepEqual(holiday.claims, ["stepcode-desktop"])
 
 for (const state of [2, 3, 4, 5]) {
   const skipped = rewards("不可领取" + state)
@@ -134,6 +154,8 @@ limited.client.claimStepCreditCampaign = async () => {
 const originalNow = Date.now
 try {
   await limited.check()
+  await limited.check(connection)
+  assert.equal(attempts, 1)
   Date.now = () => originalNow() + 360_000
   await limited.check()
   assert.equal(attempts, 1)

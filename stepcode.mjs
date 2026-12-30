@@ -59,12 +59,13 @@ function retryTime(value) {
   return Date.now() + delay * 1000
 }
 
-// 桌面端的活动与邀请使用两套状态。只处理明确可领的体验额度和被邀新人礼。
-async function claimRewards(client, key) {
+// 活动查询和领取需要使用同一个客户端环境，桌面专属活动才会返回正确的资格。
+async function claimRewards(client, key, online) {
   const signal = AbortSignal.timeout(3500)
+  const options = online ? { signal, env: { ...process.env, STEP_CLIENT: "stepcode-desktop" } } : { signal }
   const [campaigns, invitation] = await Promise.allSettled([
-    client.getStepCreditCampaigns?.({ signal }),
-    client.getStepInviteLink?.({ signal }),
+    client.getStepCreditCampaigns?.(options),
+    client.getStepInviteLink?.(options),
   ])
   const offer = campaigns.value?.status === "ready" ? campaigns.value.result : undefined
   const invite = invitation.value?.status === "ready" ? invitation.value.result : undefined
@@ -78,7 +79,7 @@ async function claimRewards(client, key) {
   // 活动会话与模型登录由桌面端分别保存，提交前核对两边的账号。
   const session = client.getStepLoginStatePath()
   const modified = statSync(session).mtimeMs
-  const profile = await client.getStepAccountProfile({ signal })
+  const profile = await client.getStepAccountProfile(options)
   if (profile.status !== "ready" || fingerprint(profile.account) !== key) return
   function verifySession() {
     signal.throwIfAborted()
@@ -96,21 +97,28 @@ async function claimRewards(client, key) {
   for (const claim of claims) {
     if (typeof claim !== "function") continue
     verifySession()
-    const response = await claim.call(client, { signal, fetch: guardedFetch })
+    const response = await claim.call(client, { ...options, fetch: guardedFetch })
     if (response?.result?.status === 5) {
       const check = rewardChecks.get(key)
+      check.limited = true
       check.next = Math.max(check.next, retryTime(response.result.retryAfter))
       break
     }
   }
 }
 
-export function checkRewards(client, key) {
+export async function checkRewards(client, key, connection) {
+  const online = Boolean(connection ?? await desktopLink(client).catch(() => null))
   const previous = rewardChecks.get(key)
-  if (previous && Date.now() < previous.next) return previous.pending
+  // 刚启动桌面端时重新检查此前离线查不到的福利，仍遵守平台限流时间。
+  if (previous && Date.now() < previous.next) {
+    if (!online || previous.online || previous.limited) return previous.pending
+    await previous.pending
+    if (previous.limited || rewardChecks.get(key) !== previous) return rewardChecks.get(key).pending
+  }
   // 并发的额度查询和对话共用一次检查。活动接口故障时仍可使用已有额度。
-  const pending = claimRewards(client, key).catch(() => {})
-  rewardChecks.set(key, { next: Date.now() + rewardInterval, pending })
+  const pending = claimRewards(client, key, online).catch(() => {})
+  rewardChecks.set(key, { next: Date.now() + rewardInterval, pending, online })
   return pending
 }
 
@@ -184,28 +192,32 @@ export async function routeResponse(response, hasPlan) {
   return null
 }
 
+async function desktopLink(client, signal) {
+  try {
+    const link = JSON.parse(readFileSync(join(dirname(client.getStepAuthPath()), "magpie-desktop.json"), "utf8"))
+    if (!Number.isInteger(link.port) || !link.id || !link.secret) throw new Error(offline)
+    const origin = "http://127.0.0.1:" + link.port
+    const timeout = AbortSignal.timeout(2000)
+    const status = await fetch(origin + "/status", {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error",
+    })
+    if (!status.ok || await status.text() !== link.id) throw new Error(offline)
+    return { origin, secret: link.secret }
+  } catch {
+    signal?.throwIfAborted()
+    throw new Error(offline)
+  }
+}
+
 export async function forwardChat(key, body, signal, hasPlan) {
   const client = await sdk()
   const auth = { key }
   verify(client, auth)
-  let link
-  let origin
-  try {
-    link = JSON.parse(readFileSync(join(dirname(client.getStepAuthPath()), "magpie-desktop.json"), "utf8"))
-    if (!Number.isInteger(link.port) || !link.id || !link.secret) throw new Error(offline)
-    origin = "http://127.0.0.1:" + link.port
-    const status = await fetch(origin + "/status", {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]), redirect: "error",
-    })
-    if (!status.ok || await status.text() !== link.id) throw new Error(offline)
-  } catch {
-    signal.throwIfAborted()
-    throw new Error(offline)
-  }
-  await checkRewards(client, key)
+  const link = await desktopLink(client, signal)
+  await checkRewards(client, key, link)
   signal.throwIfAborted()
   verify(client, auth)
-  const response = await fetch(origin + "/chat/completions", {
+  const response = await fetch(link.origin + "/chat/completions", {
     method: "POST", signal, redirect: "error",
     headers: { "content-type": "application/json", authorization: "Bearer " + link.secret, "x-account": auth.key },
     body: JSON.stringify(body),
