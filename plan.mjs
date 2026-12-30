@@ -332,6 +332,8 @@ export const createPlan = async (_input, options) => {
         if (nick) out.user = nick
 
         const buckets = Array.isArray(u?.quota?.credit_buckets) ? u.quota.credit_buckets : []
+        const pools = u?.quota?.model_pool_rate_limits ?? u?.model_pool_rate_limits
+        if (Array.isArray(pools)) out.deepSeekPool = pools.find(pool => pool?.pool_key === "deepseek")
         const subscription = buckets.find(b => planTypes.has(b?.type) && num(b.total) > 0)
         out.windows = []
         if (subscription) {

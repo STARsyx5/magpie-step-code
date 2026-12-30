@@ -236,6 +236,7 @@ export async function desktopUsage(key) {
   verify(client, { key })
   const result = {}
   const credit = plan?.dashboard?.credit
+  result.deepSeekPool = plan?.dashboard?.modelPoolRateLimits?.find(pool => pool.poolKey === "deepseek")
   if (Number(credit?.total) > 0 && Number.isFinite(Number(credit.remaining))) {
     result.subscription = ring("套餐", Number(credit.total), Number(credit.remaining))
     if (credit.resetsAtMs > 0) result.subscription.resetsAt = new Date(credit.resetsAtMs).toISOString()

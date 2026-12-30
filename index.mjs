@@ -70,6 +70,7 @@ function connectPlan(method, input) {
 export const StepCodePlugin = async (input, options = {}) => {
   const plan = await createPlan(input, options)
   const search = plan.search.stepfun
+  const showDeepSeek = options.showDeepSeek !== false
   const remind = startReminders({
     directory: input?.directory,
     options,
@@ -128,14 +129,14 @@ export const StepCodePlugin = async (input, options = {}) => {
         if (!key) {
           const card = await plan.auth.usage(async () => account)
           await remind?.(auth, card.windows.find(window => window.name === "赠额"))
-          return quotaCard(card)
+          return quotaCard(card, undefined, showDeepSeek)
         }
         const [subscription, desktop] = await Promise.all([
           plan.auth.usage(async () => account).catch(() => ({ error: "请检查套餐登录" })),
           desktopUsage(key).catch(() => ({ error: "请重新连接桌面端" })),
         ])
         await remind?.(auth, desktop.gift)
-        return quotaCard({ user: options.displayName, ...subscription }, desktop)
+        return quotaCard({ user: options.displayName, ...subscription }, desktop, showDeepSeek)
       },
     },
     provider: {

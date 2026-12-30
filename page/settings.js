@@ -1,6 +1,7 @@
 const fields = document.getElementById("fields")
 const alias = document.getElementById("alias")
 const count = document.getElementById("count")
+const deepSeek = document.getElementById("deepseek")
 const reminder = document.getElementById("reminder")
 const lead = document.getElementById("lead")
 const unit = document.getElementById("unit")
@@ -19,6 +20,7 @@ function toggleTime() {
 function show(options) {
   alias.value = options.displayName || ""
   count.value = options.maxResults ?? 8
+  deepSeek.checked = options.showDeepSeek !== false
   reminder.checked = options.expiryReminder !== false
   lead.value = options.reminderLead ?? 24
   unit.value = options.reminderUnit || "hours"
@@ -50,6 +52,7 @@ save.addEventListener("click", async () => {
     const options = { ...await bridge.options.get() }
     delete options.showGrants
     options.maxResults = count.valueAsNumber
+    options.showDeepSeek = deepSeek.checked
     options.expiryReminder = reminder.checked
     if (Number.isSafeInteger(lead.valueAsNumber) && lead.valueAsNumber > 0) {
       options.reminderLead = lead.valueAsNumber

@@ -46,8 +46,25 @@ export function grantRing(grants, now = Date.now()) {
   return gift
 }
 
+// 先还原为整数积分，再计算共享余额，避免用界面上四舍五入后的金额计算。
+function deepSeekRing(subscription, gift, pool) {
+  const paidTotal = Math.round((subscription?.limit ?? 0) * perYuan)
+  const paidLeft = paidTotal - Math.round((subscription?.amount ?? 0) * perYuan)
+  const giftTotal = Math.round((gift?.limit ?? 0) * perYuan)
+  const giftLeft = giftTotal - Math.round((gift?.amount ?? 0) * perYuan)
+  const cap = Math.floor(paidTotal / 10)
+  const remaining = pool?.remaining == null ? NaN : Number(pool.remaining)
+  const known = Number.isFinite(remaining) && remaining >= 0
+  const usable = Math.min(paidLeft, cap, known ? remaining : cap)
+  const window = ring("DeepSeek", giftTotal + cap, giftLeft + usable)
+  if (!known && usable > 0) window.display = "预估" + window.display
+  // 合并环仅用于展示，避免同一份额度参与两次路由判断。
+  window.aside = true
+  return window
+}
+
 // 同一批活动可能同时出现在两个接口中，以桌面端的逐笔记录为准。
-export function quotaCard(plan, desktop) {
+export function quotaCard(plan, desktop, showDeepSeek = true) {
   const subscription = plan?.windows?.find(w => w.name === "套餐") ?? desktop?.subscription
   const gift = desktop?.gift ?? plan?.windows?.find(w => w.name === "赠额")
   const windows = [subscription, gift].filter(Boolean).map(window => ({ ...window }))
@@ -59,6 +76,10 @@ export function quotaCard(plan, desktop) {
     windows.at(-1).aside = false
     if (plan?.exhausted) delete card.error
   }
+  if (showDeepSeek && (subscription || gift)) {
+    windows.push(deepSeekRing(subscription, gift, desktop?.deepSeekPool ?? plan?.deepSeekPool))
+  }
+  delete card.deepSeekPool
   delete card.exhausted
   if (!gift && desktop?.error) card.error = desktop.error
   return card
