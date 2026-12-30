@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Step Code</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="_magpie/bridge.js"></script>
+  <script src="settings.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icon.png" alt="" width="56" height="56">
+      <h1>Step Code</h1>
+    </header>
+    <section aria-labelledby="models">
+      <h2 id="models">模型与额度</h2>
+      <div class="channels">
+        <article>
+          <h3><span class="symbol desktop" aria-hidden="true"></span>桌面端赠额</h3>
+          <p>保持桌面端运行。每次调用前检查赠额，额度用完或查询失败时暂停。</p>
+          <code>stepcode/step-5</code>
+        </article>
+        <article>
+          <h3><span class="symbol plan" aria-hidden="true"></span>阶跃套餐</h3>
+          <p>使用套餐密钥登录，按套餐计费。支持联网搜索和剩余用量估算。</p>
+          <code>stepfun-plan/step-5</code>
+        </article>
+      </div>
+      <details>
+        <summary>登录与查询命令</summary>
+        <div class="commands">
+          <span>连接桌面账号</span><code>magpie plugin login stepcode 1</code>
+          <span>登录阶跃套餐</span><code>magpie plugin login stepfun-plan</code>
+          <span>查看活动赠额</span><code>magpie quota stepcode</code>
+          <span>查看套餐余额</span><code>magpie quota stepfun-plan</code>
+        </div>
+      </details>
+    </section>
+    <section aria-labelledby="settings">
+      <h2 id="settings">显示与搜索</h2>
+      <fieldset id="fields" disabled>
+        <label class="row">
+          <span>展开赠额明细<small>在额度卡片中按到期时间逐笔显示。</small></span>
+          <input type="checkbox" role="switch" id="grants" checked>
+        </label>
+        <label class="row">
+          <span>套餐显示名<small>留空时使用登录时填写的名称。</small></span>
+          <input type="text" id="alias" placeholder="使用默认名称" autocomplete="off">
+        </label>
+        <label class="row">
+          <span>联网搜索结果数<small>每次默认返回 1 至 20 条，调用时可另行指定。</small></span>
+          <input type="number" id="count" min="1" max="20" step="1" value="8" required>
+        </label>
+      </fieldset>
+      <footer>
+        <span id="status" role="status"></span>
+        <button id="save" type="button" disabled>保存设置</button>
+      </footer>
+    </section>
+  </main>
+</body>
+</html>

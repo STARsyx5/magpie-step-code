@@ -1,0 +1,17 @@
+node_modules/
+.env*
+.stepcode/
+.config/
+plugin-work/
+*.json
+!package.json
+*.jsonl
+*.log
+*.db*
+*.key
+*.pem
+*.bak
+*.zip
+*.tgz
+.idea/
+.vscode/
